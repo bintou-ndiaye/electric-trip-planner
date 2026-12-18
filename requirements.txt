@@ -1,0 +1,8 @@
+﻿fastapi==0.162.5
+uvicorn==0.54.0
+pydantic==2.14.4
+requests==2.34.2
+python-dotenv==1.2.4
+spyne==2.14.0
+waitress==3.0.2
+zeep==4.3.3

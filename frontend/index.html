@@ -1,0 +1,701 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Electric Trip Planner</title>
+
+    <link
+        rel="stylesheet"
+        href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    >
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 25px;
+            background: #f4f6f8;
+        }
+
+        h1 {
+            color: #176b45;
+        }
+
+        .form {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+
+        input, select {
+            width: 200px;
+            padding: 8px;
+            margin: 5px;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+        }
+
+        button {
+            padding: 10px 18px;
+            background: #176b45;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #105335;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+        #map {
+            height: 550px;
+            border-radius: 10px;
+        }
+
+        #result {
+            background: white;
+            padding: 15px;
+            border-radius: 10px;
+            margin: 15px 0;
+            line-height: 1.8;
+        }
+
+        #vehicleInfo {
+            color: #176b45;
+            font-size: 14px;
+            line-height: 1.8;
+        }
+
+        .field {
+            margin-bottom: 12px;
+        }
+
+        .field label {
+            display: inline-block;
+            min-width: 190px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>Electric Trip Planner</h1>
+
+    <p>Planifiez votre trajet en voiture électrique.</p>
+
+    <div class="form">
+
+        <h3>Départ</h3>
+
+        <div class="field">
+            <label for="startLat">Latitude :</label>
+            <input id="startLat" type="number" step="any" value="45.5646">
+        </div>
+
+        <div class="field">
+            <label for="startLon">Longitude :</label>
+            <input id="startLon" type="number" step="any" value="5.9178">
+        </div>
+
+        <h3>Destination</h3>
+
+        <div class="field">
+            <label for="endLat">Latitude :</label>
+            <input id="endLat" type="number" step="any" value="45.8992">
+        </div>
+
+        <div class="field">
+            <label for="endLon">Longitude :</label>
+            <input id="endLon" type="number" step="any" value="6.1294">
+        </div>
+
+        <hr>
+
+        <h3>Choisir un véhicule électrique</h3>
+
+        <div class="field">
+            <label for="vehicleSelect">Modèle :</label>
+            <select id="vehicleSelect" onchange="selectVehicle()">
+                <option value="">Chargement des véhicules...</option>
+            </select>
+        </div>
+
+        <p id="vehicleInfo">
+            Récupération du catalogue Chargetrip...
+        </p>
+
+        <h3>Paramètres du véhicule électrique</h3>
+
+        <div class="field">
+            <label for="autonomy">Autonomie (km) :</label>
+            <input
+                id="autonomy"
+                type="number"
+                min="1"
+                placeholder="Autonomie du véhicule"
+            >
+        </div>
+
+        <div class="field">
+            <label for="battery">Batterie utile (kWh) :</label>
+            <input
+                id="battery"
+                type="text"
+                readonly
+                placeholder="Donnée Chargetrip"
+            >
+        </div>
+
+        <div class="field">
+            <label for="chargingTime">
+                Temps de recharge (minutes) :
+            </label>
+            <input
+                id="chargingTime"
+                type="number"
+                min="0"
+                value="30"
+            >
+        </div>
+
+        <br>
+
+        <button id="calculateButton" onclick="calculateRoute()">
+            Calculer mon itinéraire
+        </button>
+
+    </div>
+
+    <div id="result">
+        En attente d'un itinéraire...
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+
+        // ==========================================
+        // 1. INITIALISATION DE LA CARTE LEAFLET
+        // ==========================================
+
+        const map = L.map('map').setView([45.5646, 5.9178], 11);
+
+        L.tileLayer(
+            'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+            {
+                maxZoom: 19,
+                attribution: '&copy; OpenStreetMap contributors'
+            }
+        ).addTo(map);
+
+        let routeLayer = null;
+
+        const stationLayer = L.layerGroup().addTo(map);
+        const markerLayer = L.layerGroup().addTo(map);
+
+
+        // ==========================================
+        // 2. CATALOGUE DES VEHICULES CHARGETRIP
+        // ==========================================
+
+        let vehicles = [];
+
+        async function loadVehicles() {
+
+            const select = document.getElementById("vehicleSelect");
+            const info = document.getElementById("vehicleInfo");
+
+            try {
+
+                const response = await fetch("/api/vehicles");
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(
+                        data.detail || "Erreur de récupération du catalogue"
+                    );
+                }
+
+                vehicles = data.vehicles || [];
+
+                select.innerHTML = "";
+
+                if (vehicles.length === 0) {
+
+                    select.innerHTML =
+                        '<option value="">Aucun véhicule disponible</option>';
+
+                    info.innerText =
+                        "Aucun véhicule trouvé dans le catalogue Chargetrip.";
+
+                    return;
+                }
+
+                vehicles.forEach((vehicle, index) => {
+
+                    const naming = vehicle.naming || {};
+
+                    const name = [
+                        naming.make,
+                        naming.model,
+                        naming.version
+                    ].filter(Boolean).join(" ");
+
+                    const option = document.createElement("option");
+
+                    option.value = index;
+                    option.textContent = name || `Véhicule ${index + 1}`;
+
+                    select.appendChild(option);
+
+                });
+
+                // Sélection automatique du premier véhicule
+                select.selectedIndex = 0;
+
+                // Remplissage automatique des caractéristiques
+                selectVehicle();
+
+            } catch (error) {
+
+                select.innerHTML =
+                    '<option value="">Catalogue indisponible</option>';
+
+                info.innerText =
+                    "Erreur Chargetrip : " + error.message;
+
+                console.error("Erreur catalogue :", error);
+
+            }
+        }
+
+
+        // ==========================================
+        // 3. SELECTION D'UN VEHICULE
+        // ==========================================
+
+        function selectVehicle() {
+
+            const select = document.getElementById("vehicleSelect");
+
+            const info = document.getElementById("vehicleInfo");
+
+            const autonomyInput = document.getElementById("autonomy");
+
+            const batteryInput = document.getElementById("battery");
+
+            const vehicle = vehicles[Number(select.value)];
+
+            if (!vehicle) {
+                return;
+            }
+
+            // Nom du véhicule
+            const naming = vehicle.naming || {};
+
+            const vehicleName = [
+                naming.make,
+                naming.model,
+                naming.version
+            ].filter(Boolean).join(" ");
+
+            // Autonomie
+            const range = vehicle.range?.chargetrip_range;
+
+            const worst = Number(range?.worst);
+            const best = Number(range?.best);
+
+            if (Number.isFinite(worst) && worst > 0) {
+
+                autonomyInput.value = Math.round(worst);
+
+            } else {
+
+                autonomyInput.value = "";
+
+            }
+
+            // Batterie
+            const battery = Number(vehicle.battery?.usable_kwh);
+
+            if (Number.isFinite(battery) && battery > 0) {
+
+                batteryInput.value = battery + " kWh";
+
+            } else {
+
+                batteryInput.value = "Non disponible";
+
+            }
+
+            // Informations affichées
+            let message =
+                "Véhicule sélectionné : " + vehicleName + ".";
+
+            if (Number.isFinite(worst) && worst > 0) {
+
+                message +=
+                    " Autonomie prudente : " +
+                    Math.round(worst) + " km.";
+
+                if (Number.isFinite(best) && best > 0) {
+
+                    message +=
+                        " Autonomie maximale : " +
+                        Math.round(best) + " km.";
+
+                }
+
+            } else {
+
+                message +=
+                    " Autonomie non disponible dans Chargetrip.";
+
+            }
+
+            if (Number.isFinite(battery) && battery > 0) {
+
+                message +=
+                    " Batterie utile : " + battery + " kWh.";
+
+            }
+
+            message +=
+                " " + vehicles.length +
+                " véhicule(s) récupéré(s) depuis Chargetrip.";
+
+            info.innerText = message;
+
+        }
+
+
+        // ==========================================
+        // 4. CALCUL DE L'ITINERAIRE
+        // ==========================================
+
+        async function calculateRoute() {
+
+            const startLat =
+                Number(document.getElementById("startLat").value);
+
+            const startLon =
+                Number(document.getElementById("startLon").value);
+
+            const endLat =
+                Number(document.getElementById("endLat").value);
+
+            const endLon =
+                Number(document.getElementById("endLon").value);
+
+            const autonomy =
+                Number(document.getElementById("autonomy").value);
+
+            const chargingTime =
+                Number(document.getElementById("chargingTime").value);
+
+            const result = document.getElementById("result");
+
+            const button = document.getElementById("calculateButton");
+
+            const selectedVehicle =
+                vehicles[Number(
+                    document.getElementById("vehicleSelect").value
+                )];
+
+            if (!selectedVehicle) {
+                result.innerText =
+                    "Veuillez sélectionner un véhicule électrique.";
+                return;
+            }
+
+            // Vérification des données
+
+            if (
+                !Number.isFinite(startLat) ||
+                !Number.isFinite(startLon) ||
+                !Number.isFinite(endLat) ||
+                !Number.isFinite(endLon) ||
+                !Number.isFinite(autonomy) ||
+                !Number.isFinite(chargingTime) ||
+                startLat < -90 || startLat > 90 ||
+                endLat < -90 || endLat > 90 ||
+                startLon < -180 || startLon > 180 ||
+                endLon < -180 || endLon > 180 ||
+                autonomy <= 0 ||
+                chargingTime < 0
+            ) {
+
+                result.innerText =
+                    "Veuillez vérifier les coordonnées et les paramètres du véhicule.";
+
+                return;
+            }
+
+            button.disabled = true;
+
+            result.innerText = "Calcul de l'itinéraire en cours...";
+
+            try {
+
+                // ----------------------------------
+                // ETAPE 1 : OPENROUTESERVICE
+                // ----------------------------------
+
+                const response = await fetch("/api/routes", {
+
+                    method: "POST",
+
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+
+                    body: JSON.stringify({
+                        start_lat: startLat,
+                        start_lon: startLon,
+                        end_lat: endLat,
+                        end_lon: endLon
+                    })
+
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+
+                    throw new Error(
+                        data.detail || "Erreur OpenRouteService"
+                    );
+
+                }
+
+                // Affichage du trajet
+
+                if (routeLayer) {
+                    map.removeLayer(routeLayer);
+                }
+
+                stationLayer.clearLayers();
+                markerLayer.clearLayers();
+
+                routeLayer = L.geoJSON({
+
+                    type: "Feature",
+
+                    geometry: data.geometry,
+
+                    properties: {}
+
+                }).addTo(map);
+
+                L.marker([startLat, startLon])
+                    .bindPopup("Départ")
+                    .addTo(markerLayer);
+
+                L.marker([endLat, endLon])
+                    .bindPopup("Destination")
+                    .addTo(markerLayer);
+
+                map.fitBounds(routeLayer.getBounds());
+
+
+                // ----------------------------------
+                // ETAPE 2 : BORNES DE RECHARGE IRVE
+                // ----------------------------------
+
+                let stationCount = 0;
+
+                let stationMessage = "";
+
+                try {
+
+                    const stationResponse = await fetch(
+                        `/api/charging-stations?latitude=${endLat}&longitude=${endLon}&radius_km=10`
+                    );
+
+                    const stationData = await stationResponse.json();
+
+                    if (!stationResponse.ok) {
+
+                        throw new Error(
+                            stationData.detail || "Erreur API IRVE"
+                        );
+
+                    }
+
+                    stationCount = stationData.count;
+
+                    stationData.stations.forEach(station => {
+
+                        if (
+                            station.latitude == null ||
+                            station.longitude == null
+                        ) {
+                            return;
+                        }
+
+                        L.marker([
+                            station.latitude,
+                            station.longitude
+                        ])
+
+                        .bindPopup(
+
+                            "<b>" +
+                            (station.name || "Borne") +
+                            "</b><br>" +
+
+                            "Opérateur : " +
+                            (station.operator || "Non renseigné") +
+
+                            "<br>Distance : " +
+                            station.distance_km + " km"
+
+                        )
+
+                        .addTo(stationLayer);
+
+                    });
+
+                    stationMessage =
+                        stationCount +
+                        " bornes trouvées dans un rayon de 10 km autour de la destination.";
+
+                } catch (stationError) {
+
+                    stationMessage =
+                        "Recherche des bornes indisponible : " +
+                        stationError.message;
+
+                }
+
+
+                // ----------------------------------
+                // ETAPE 3 : CALCUL SOAP
+                // ----------------------------------
+
+                const averageSpeed =
+                    data.distance_km / (data.duration_min / 60);
+
+                let soapMessage = "";
+
+                try {
+
+                    const soapResponse = await fetch(
+                        "/api/trips/calculate",
+                        {
+
+                            method: "POST",
+
+                            headers: {
+                                "Content-Type": "application/json"
+                            },
+
+                            body: JSON.stringify({
+
+                                distance_km: data.distance_km,
+
+                                autonomy_km: autonomy,
+
+                                average_speed_kmh: averageSpeed,
+
+                                charging_time_min: chargingTime
+
+                            })
+
+                        }
+                    );
+
+                    const soapData = await soapResponse.json();
+
+                    if (!soapResponse.ok) {
+
+                        throw new Error(
+                            soapData.detail || "Erreur du service SOAP"
+                        );
+
+                    }
+
+                    const totalMinutes =
+                        soapData.estimated_duration_minutes;
+
+                    const hours = Math.floor(totalMinutes / 60);
+
+                    const minutes = Math.round(totalMinutes % 60);
+
+                    soapMessage =
+                        `<br><b>Temps total estimé avec SOAP :</b> ` +
+                        `${hours} h ${minutes} min`;
+
+                } catch (soapError) {
+
+                    soapMessage =
+                        `<br><b>Erreur du calcul SOAP :</b> ` +
+                        soapError.message;
+
+                }
+
+
+                // ----------------------------------
+                // ETAPE 4 : AFFICHAGE DES RESULTATS
+                // ----------------------------------
+
+                const naming = selectedVehicle.naming || {};
+
+                const vehicleName = [
+                    naming.make,
+                    naming.model,
+                    naming.version
+                ].filter(Boolean).join(" ");
+
+                result.innerHTML =
+
+                    `<b>Véhicule sélectionné :</b> ` +
+                    `${vehicleName}<br>` +
+
+                    `<b>Autonomie utilisée :</b> ${autonomy} km<br>` +
+
+                    `<b>Distance :</b> ${data.distance_km} km<br>` +
+
+                    `<b>Durée de conduite :</b> ${data.duration_min} minutes` +
+
+                    soapMessage +
+
+                    `<br><b>Bornes IRVE :</b> ${stationMessage}`;
+
+            } catch (error) {
+
+                result.innerText =
+                    "Erreur : " + error.message;
+
+            } finally {
+
+                button.disabled = false;
+
+            }
+
+        }
+
+
+        // ==========================================
+        // 5. CHARGEMENT INITIAL DU CATALOGUE
+        // ==========================================
+
+        loadVehicles();
+
+    </script>
+
+</body>
+</html>

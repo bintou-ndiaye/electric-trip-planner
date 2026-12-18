@@ -1,0 +1,29 @@
+﻿# Environnements Python
+venv/
+venv310/
+.venv/
+
+# Fichiers contenant des secrets
+.env
+.env.*
+!.env.example
+
+# Fichiers Python temporaires
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Tests et caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE
+.vscode/
+.idea/
+.spyderproject
+.spyproject/
+
+# Système
+.DS_Store
+Thumbs.db
