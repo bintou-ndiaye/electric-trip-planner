@@ -1,0 +1,14 @@
+﻿services:
+  - type: web
+    name: electric-trip-planner
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /
+    envVars:
+      - key: CHARGETRIP_CLIENT_ID
+        sync: false
+      - key: CHARGETRIP_APP_ID
+        sync: false
+      - key: OPENROUTESERVICE_API_KEY
+        sync: false
